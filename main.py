@@ -12,7 +12,6 @@ def main():
     
     game = EscapeGame()
     
-    # 检查是否有存档
     if game.has_save_file():
         print("检测到之前的游戏存档...")
         while True:
@@ -33,9 +32,21 @@ def main():
     print(game.look_around())
     print("\n输入'帮助'查看可用命令。")
     
-    game_won = False
-    
     while True:
+        if game.is_game_won():
+            choice = input("\n你已经成功逃出！要开始新游戏还是退出？(新游戏/退出)：").strip().lower()
+            if choice in ["新游戏", "restart", "new"]:
+                game = EscapeGame()
+                print("\n新游戏开始！")
+                print(game.look_around())
+                continue
+            elif choice in ["退出", "quit", "q", "exit"]:
+                print("感谢游玩！再见！")
+                break
+            else:
+                print("请输入'新游戏'或'退出'。")
+                continue
+        
         try:
             command = input("\n> ").strip()
             
@@ -44,7 +55,6 @@ def main():
             
             cmd_lower = command.lower()
             
-            # 移动
             if cmd_lower in ["北", "n", "north"]:
                 success, msg = game.move_to("北")
                 print(msg)
@@ -58,7 +68,6 @@ def main():
                 success, msg = game.move_to("西")
                 print(msg)
             
-            # 拾取
             elif cmd_lower.startswith("拾取") or cmd_lower.startswith("拿"):
                 parts = command.split(maxsplit=1)
                 if len(parts) > 1:
@@ -68,7 +77,6 @@ def main():
                 else:
                     print("请输入要拾取的物品名称，例如：'拾取 旧照片'")
             
-            # 查看
             elif cmd_lower.startswith("查看"):
                 parts = command.split(maxsplit=1)
                 if len(parts) > 1:
@@ -78,7 +86,15 @@ def main():
                 else:
                     print("请输入要查看的物品名称，例如：'查看 旧照片'")
             
-            # 检查/调查
+            elif cmd_lower.startswith("使用"):
+                parts = command.split(maxsplit=1)
+                if len(parts) > 1:
+                    item_name = parts[1]
+                    success, msg = game.use_item(item_name)
+                    print(msg)
+                else:
+                    print("请输入要使用的物品名称，例如：'使用 最终钥匙'")
+            
             elif cmd_lower.startswith("检查") or cmd_lower.startswith("调查"):
                 parts = command.split(maxsplit=1)
                 if len(parts) > 1:
@@ -88,53 +104,43 @@ def main():
                 else:
                     print("请输入要检查的地方，例如：'检查 沙发垫子下面'")
             
-            # 输入密码
             elif cmd_lower.startswith("输入密码") or cmd_lower.startswith("密码"):
                 parts = command.split(maxsplit=1)
                 if len(parts) > 1:
                     password = parts[1].strip()
                     success, msg = game.try_password(password)
                     print(msg)
-                    if "恭喜你成功逃出密室" in msg:
-                        game_won = True
                 else:
                     print("请输入密码，例如：'输入密码 1234'")
             
-            # 背包
             elif cmd_lower in ["背包", "inventory", "i"]:
                 print(game.show_inventory())
             
-            # 环顾
             elif cmd_lower in ["环顾", "look", "l"]:
                 print(game.look_around())
             
-            # 帮助
             elif cmd_lower in ["帮助", "help", "h"]:
                 print(game.show_help())
             
-            # 存档
             elif cmd_lower in ["存档", "save"]:
                 success, msg = game.save_game()
                 print(msg)
             
-            # 读档
             elif cmd_lower in ["读档", "load"]:
                 success, msg = game.load_game()
                 print(msg)
                 if success:
                     print(game.look_around())
             
-            # 新游戏
-            elif cmd_lower in ["新游戏", "restart"]:
+            elif cmd_lower in ["新游戏", "restart", "new"]:
                 confirm = input("确定要开始新游戏吗？当前进度将丢失。(是/否)：").strip().lower()
                 if confirm in ["是", "y", "yes"]:
                     game = EscapeGame()
                     print("新游戏开始！")
                     print(game.look_around())
             
-            # 退出
             elif cmd_lower in ["退出", "quit", "q", "exit"]:
-                if not game_won:
+                if not game.is_game_won():
                     save_choice = input("是否保存游戏进度？(是/否)：").strip().lower()
                     if save_choice in ["是", "y", "yes"]:
                         success, msg = game.save_game()
