@@ -17,7 +17,8 @@ class EscapeGame:
             "found_secrets": [],
             "used_items": [],
             "solved_puzzles": [],
-            "story_branch": 0
+            "story_branch": 0,
+            "game_won": False
         }
         self._init_rooms()
 
@@ -122,12 +123,12 @@ class EscapeGame:
             room_id="corridor",
             name="走廊",
             description="一条昏暗的走廊，墙上挂着几幅模糊的画。\n"
-                       "走廊尽头有一扇大门，上面有一个四位数字密码锁。\n"
+                       "走廊尽头有一扇大门，上面有一个四位数字密码锁，还有一个钥匙孔。\n"
                        "西边是仓库门，东边是书房。\n"
-                       "【提示】密码锁的密码可能分散在各个房间的线索中。",
+                       "【提示】出口大门似乎可以用密码或钥匙打开...",
             connections={
                 "南": "living_room",
-                "北": "exit_door",
+                "北": "exit_room",
                 "西": "warehouse",
                 "东": "study"
             },
@@ -168,7 +169,9 @@ class EscapeGame:
                 "北": {
                     "lock_id": "exit_door",
                     "password": "7141",
-                    "hint": "密码锁上贴着一张纸条：'四位数字，生日在前，秘密在后'"
+                    "hint": "密码锁上贴着一张纸条：'四位数字，生日在前，秘密在后'\n"
+                           "另外还有一个钥匙孔，上面刻着'自由'二字...",
+                    "requires_key": False
                 },
                 "西": {
                     "lock_id": "warehouse_door",
@@ -226,11 +229,29 @@ class EscapeGame:
             locked_doors={}
         )
 
+        exit_room = Room(
+            room_id="exit_room",
+            name="出口大门",
+            description="你站在一扇巨大的铁门前，门上刻着'自由'二字。\n"
+                       "门上有一个四位数字密码锁和一个钥匙孔。\n"
+                       "你可以：\n"
+                       "  1. 输入密码 '输入密码 XXXX'\n"
+                       "  2. 如果你有最终钥匙，可以直接 '使用 最终钥匙' 开锁\n"
+                       "【提示】你有两个选择：破解密码或使用钥匙",
+            connections={
+                "南": "corridor"
+            },
+            items=[],
+            secrets=[],
+            locked_doors={}
+        )
+
         self.rooms = {
             "living_room": living_room,
             "study": study,
             "corridor": corridor,
-            "warehouse": warehouse
+            "warehouse": warehouse,
+            "exit_room": exit_room
         }
         self.current_room = "living_room"
 
@@ -242,12 +263,22 @@ class EscapeGame:
         direction = direction.replace(" (锁住)", "")
         
         if direction in room.connections:
+            target_room_id = room.connections[direction]
+            
             lock_info = room.locked_doors.get(direction)
             if lock_info:
                 if not self.game_state["unlocked_doors"].get(lock_info["lock_id"], False):
                     return False, f"这扇门被锁住了！{lock_info['hint']}"
             
-            self.current_room = room.connections[direction]
+            if target_room_id == "exit_room":
+                if self.game_state["unlocked_doors"].get("exit_door", False):
+                    return self._trigger_victory("key")
+                else:
+                    self.current_room = target_room_id
+                    new_room = self.get_current_room()
+                    return True, f"你来到了{new_room.name}。\n{new_room.description}"
+            
+            self.current_room = target_room_id
             new_room = self.get_current_room()
             return True, f"你来到了{new_room.name}。\n{new_room.description}"
         
@@ -289,18 +320,30 @@ class EscapeGame:
     def investigate_secret(self, secret_desc: str) -> Tuple[bool, str]:
         room = self.get_current_room()
         
+        keywords = secret_desc.lower()
+        matched_secrets = []
+        
         for secret in room.secrets:
-            if secret_desc in secret["description"] or secret["description"] in secret_desc:
-                if secret["secret_id"] in self.game_state["found_secrets"]:
-                    return False, "你已经仔细检查过这里了。"
-                
-                self.game_state["found_secrets"].append(secret["secret_id"])
-                
-                if "item" in secret:
-                    self.inventory.append(secret["item"])
-                    return True, f"你发现了{secret['item'].name}！\n{secret['item'].description}"
-                elif "clue" in secret:
-                    return True, f"你发现了一个线索！\n{secret['clue']}"
+            desc = secret["description"].lower()
+            if keywords in desc or any(k in keywords for k in desc.split()):
+                matched_secrets.append(secret)
+        
+        if not matched_secrets:
+            for secret in room.secrets:
+                if secret_desc in secret["description"] or secret["description"] in secret_desc:
+                    matched_secrets.append(secret)
+        
+        for secret in matched_secrets:
+            if secret["secret_id"] in self.game_state["found_secrets"]:
+                continue
+            
+            self.game_state["found_secrets"].append(secret["secret_id"])
+            
+            if "item" in secret:
+                self.inventory.append(secret["item"])
+                return True, f"你发现了{secret['item'].name}！\n{secret['item'].description}"
+            elif "clue" in secret:
+                return True, f"你发现了一个线索！\n{secret['clue']}"
         
         return False, "你仔细检查了这里，但没有发现什么特别的。"
 
@@ -317,6 +360,15 @@ class EscapeGame:
                         return True, "\n".join(clues)
                     else:
                         return True, "用放大镜仔细观察后，这里似乎没有更多隐藏的线索了。"
+                
+                if item.item_id == "final_key":
+                    room = self.get_current_room()
+                    if room.room_id in ["corridor", "exit_room"]:
+                        has_final_key = any(i.item_id == "final_key" for i in self.inventory)
+                        if has_final_key:
+                            return self._trigger_victory("key")
+                    else:
+                        return True, f"你查看了{item.name}：\n{item.description}\n\n【提示】这把钥匙需要在出口大门处使用。"
                 
                 if item.use_effect:
                     effect_type = item.use_effect.get("type")
@@ -341,15 +393,25 @@ class EscapeGame:
             if password == "345":
                 if "box_opened" not in self.game_state["solved_puzzles"]:
                     self.game_state["solved_puzzles"].append("box_opened")
+                    self.game_state["story_branch"] = 1
                     final_key = Item(
                         item_id="final_key",
                         name="最终钥匙",
                         description="一把精致的金色钥匙，上面刻着'自由'二字。\n"
-                                   "这应该是打开大门的最后一把钥匙了！",
+                                   "这应该是打开大门的最后一把钥匙了！\n"
+                                   "【提示】去出口大门处使用这把钥匙，或者输入密码也可以。",
                         can_pickup=True
                     )
                     self.inventory.append(final_key)
-                    return True, "密码正确！旧箱子打开了！里面有一把金色的最终钥匙，你把它放进了背包。\n【提示】现在你可以去尝试打开出口大门了！"
+                    return True, "密码正确！旧箱子打开了！里面有一把金色的最终钥匙，你把它放进了背包。\n\n" \
+                                "【剧情分支】你找到了最终钥匙！\n" \
+                                "现在你有两个选择：\n" \
+                                "  1. 去出口大门直接使用最终钥匙开锁\n" \
+                                "  2. 继续破解密码 7141\n" \
+                                "【提示】最终钥匙可以在走廊或出口大门处通过 '使用 最终钥匙' 直接开门！"
+        
+        if room.room_id == "exit_room" and password == "7141":
+            return self._trigger_victory("password")
         
         if not target_lock:
             if room.room_id == "warehouse":
@@ -360,14 +422,14 @@ class EscapeGame:
             self.game_state["unlocked_doors"][target_lock["lock_id"]] = True
             self.game_state["solved_puzzles"].append(target_lock["lock_id"])
             
+            if target_lock["lock_id"] == "exit_door":
+                self.game_state["story_branch"] = 2
+                return self._trigger_victory("password")
+            
             success_messages = {
                 "study_door": "密码正确！书房的门打开了！\n【提示】3-4-5，坏钟的时间果然是线索！",
-                "warehouse_door": "密码正确！仓库的门打开了！\n【提示】书架上的颜色顺序果然是密码！",
-                "exit_door": "恭喜！你破解了最终密码！大门缓缓打开...\n\n★★★ 恭喜你成功逃出密室！ ★★★\n\n"
-                            "你推开门，阳光照射进来，你终于自由了！\n"
-                            "回想起这次冒险，你意识到所有的线索都巧妙地隐藏在细节中。\n"
-                            "生日7月14日（714）加上书架的最后一位1，组成了最终密码7141。\n\n"
-                            "感谢游玩！你可以选择重新开始或退出游戏。"
+                "warehouse_door": "密码正确！仓库的门打开了！\n【提示】书架上的颜色顺序果然是密码！\n\n" \
+                                "【剧情提示】仓库里可能有最终钥匙，可以直接打开出口大门！"
             }
             
             return True, success_messages.get(target_lock["lock_id"], "密码正确！锁打开了！")
@@ -375,9 +437,51 @@ class EscapeGame:
             error_hints = {
                 "study_door": f"密码错误！提示：{target_lock['hint']}\n【提示】回想一下客厅里那台坏钟...",
                 "warehouse_door": f"密码错误！提示：{target_lock['hint']}\n【提示】仔细研究书房书架上的线索...",
-                "exit_door": f"密码错误！提示：{target_lock['hint']}\n【提示】生日是7月14日，书架的最后一位是1..."
+                "exit_door": f"密码错误！提示：{target_lock['hint']}\n【提示】生日是7月14日(714)，书架的最后一位是1..."
             }
             return False, error_hints.get(target_lock["lock_id"], "密码错误！请再试一次。")
+
+    def _trigger_victory(self, method: str) -> Tuple[bool, str]:
+        self.game_state["game_won"] = True
+        
+        if method == "key":
+            message = """
+★★★ 恭喜你成功逃出密室！ ★★★
+
+你用最终钥匙打开了大门，阳光照射进来，你终于自由了！
+
+【你的路线：勇敢探索者】
+你选择了寻找最终钥匙的道路，通过仔细探索仓库的每一个角落，
+发现了旧箱子中的秘密，找到了打开大门的直接方法。
+
+【剧情回顾】
+这所房子曾经是一个幸福家庭的居所。1998年7月14日是这个家庭
+最重要的日子——那是他们孩子的生日。最终钥匙上的"自由"二字，
+代表着父母对孩子最深的祝福。
+
+感谢游玩！你可以选择新游戏重新开始，或退出游戏。
+"""
+        else:
+            message = """
+★★★ 恭喜你成功逃出密室！ ★★★
+
+你破解了最终密码 7141，大门缓缓打开，阳光照射进来，你终于自由了！
+
+【你的路线：智慧解谜者】
+你选择了破解所有密码的道路，通过仔细分析房间中的每一个线索：
+- 旧照片上的生日：7月14日 → 714
+- 书架上的颜色：红(1)蓝(2)绿(3)红(1) → 最后一位是1
+- 组合起来：714 + 1 = 7141
+
+【剧情回顾】
+这所房子曾经是一个幸福家庭的居所。1998年7月14日是这个家庭
+最重要的日子——那是他们孩子的生日。密码 7141 正是：
+7月(7) + 14日(14) + 开始(1) = 7141
+
+感谢游玩！你可以选择新游戏重新开始，或退出游戏。
+"""
+        
+        return True, message
 
     def show_inventory(self) -> str:
         if not self.inventory:
@@ -386,6 +490,11 @@ class EscapeGame:
         result = "你的背包里有：\n"
         for i, item in enumerate(self.inventory, 1):
             result += f"{i}. {item.name}\n"
+        
+        has_final_key = any(i.item_id == "final_key" for i in self.inventory)
+        if has_final_key:
+            result += "\n【重要提示】你有最终钥匙！可以在走廊或出口大门处使用'使用 最终钥匙'直接开门！"
+        
         result += "\n输入'查看 [物品名]'来查看详细信息。"
         return result
 
@@ -395,6 +504,7 @@ class EscapeGame:
   北/南/东/西        - 移动到指定方向
   拾取 [物品名]       - 拾取物品
   查看 [物品名]       - 查看背包中的物品
+  使用 [物品名]       - 使用物品（如最终钥匙）
   检查 [地点]         - 仔细检查某个地方（可能发现秘密）
   输入密码 [密码]     - 尝试输入密码解锁
   背包                - 查看背包内容
@@ -410,7 +520,10 @@ class EscapeGame:
 2. 注意数字、日期、颜色等可能的密码线索
 3. 多"检查"房间里的各个角落，可能发现隐藏物品
 4. 收集的物品要仔细查看，描述中可能有线索
-5. 如果卡住了，试试重新"环顾"房间或查看"背包"
+5. 你有两条路线可以逃出：
+   - 路线A：找到最终钥匙，直接开门（快捷方式）
+   - 路线B：破解所有密码，获得完整剧情
+6. 如果卡住了，试试重新"环顾"房间或查看"背包"
 """
 
     def look_around(self) -> str:
@@ -428,6 +541,10 @@ class EscapeGame:
             result += "\n可以前往的方向：\n"
             for direction, _ in exits.items():
                 result += f"  - {direction}\n"
+        
+        has_final_key = any(i.item_id == "final_key" for i in self.inventory)
+        if has_final_key and room.room_id in ["corridor", "exit_room"]:
+            result += "\n【提示】你有最终钥匙！可以输入'使用 最终钥匙'直接打开出口大门！"
         
         return result
 
@@ -469,7 +586,8 @@ class EscapeGame:
                 "found_secrets": [],
                 "used_items": [],
                 "solved_puzzles": [],
-                "story_branch": 0
+                "story_branch": 0,
+                "game_won": False
             })
             
             rooms_data = save_data.get("rooms", {})
@@ -486,3 +604,6 @@ class EscapeGame:
 
     def has_save_file(self) -> bool:
         return os.path.exists(self.SAVE_FILE)
+
+    def is_game_won(self) -> bool:
+        return self.game_state.get("game_won", False)
